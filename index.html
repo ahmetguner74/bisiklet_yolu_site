@@ -26,28 +26,32 @@ button{font:inherit;cursor:pointer}
 </form></div>
 
 <script type="module">
-const SURUM="61d417b6efd4",TUR=250000,$=id=>document.getElementById(id),tr=v=>String(v).replace(".",",");
+const SURUM="7d0d0b2c5fb7",TUR=250000,$=id=>document.getElementById(id),tr=v=>String(v).replace(".",",");
 const durum=$("durum"),cubuk=document.querySelector("#cubuk i");
 // ---------------------------------------------------------------- sifre ve paket
 // tarayici denetimi: paket gzip'li parcalari DecompressionStream ile acar, uygulama three.js'i import map ile yukler.
 // Eksikse 13 MB indirilmeden once acik bir uyari verilir.
 const EKSIK=[typeof DecompressionStream!="function"&&"DecompressionStream",!(window.HTMLScriptElement&&typeof HTMLScriptElement.supports=="function"&&HTMLScriptElement.supports("importmap"))&&"import map"].filter(Boolean);
 function eksikVar(){if(!EKSIK.length)return false;durum.className="hata";durum.textContent="Bu tarayıcı modeli açamıyor (desteklemediği: "+EKSIK.join(", ")+"). Lütfen Chrome, Edge, Firefox ya da Safari'nin güncel sürümüyle açın.";$("gir").disabled=true;return true}
-async function indir(adres,secenek){const r=await fetch(adres,secenek);if(r.status==403&&secenek&&secenek.method=="POST")throw new Error("sifre");if(!r.ok)throw new Error("indirme");const top=+r.headers.get("Content-Length")||0;
+async function indir(adres,secenek,ilerle){const r=await fetch(adres,secenek);if(r.status==403&&secenek&&secenek.method=="POST")throw new Error("sifre");if(!r.ok)throw new Error("indirme");const top=+r.headers.get("Content-Length")||0;
+ ilerle=ilerle||((n,top)=>{cubuk.style.width=Math.round(n/top*100)+"%";durum.textContent="İndiriliyor… "+(n/1048576).toFixed(0)+" / "+(top/1048576).toFixed(0)+" MB"});
  if(!r.body||!top)return new Uint8Array(await r.arrayBuffer());const okur=r.body.getReader(),p=[];let n=0;
- for(;;){const{done,value}=await okur.read();if(done)break;p.push(value);n+=value.length;cubuk.style.width=Math.round(n/top*100)+"%";durum.textContent="İndiriliyor… "+(n/1048576).toFixed(0)+" / "+(top/1048576).toFixed(0)+" MB"}
+ for(;;){const{done,value}=await okur.read();if(done)break;p.push(value);n+=value.length;ilerle(n,top)}
  const b=new Uint8Array(n);let o=0;for(const q of p){b.set(q,o);o+=q.length}return b}
-async function paketAc(sifre){sifre=sifre.trim().toLocaleLowerCase("tr").replace(/ı/g,"i");let acik;
- if(globalThis.crypto&&crypto.subtle){const v=await indir("veri.bin?v="+SURUM);durum.textContent="Açılıyor…";
+// paket: "veri" (giriste) ya da ek paketler (PAKET.ek(ad), istenince); hepsi ayni sifreyle
+async function paketCoz(ad,sifre,ilerle){let acik;
+ if(globalThis.crypto&&crypto.subtle){const v=await indir(ad+".bin?v="+SURUM,null,ilerle);if(!ilerle)durum.textContent="Açılıyor…";
   const anahtar=await crypto.subtle.deriveKey({name:"PBKDF2",salt:v.slice(4,20),iterations:TUR,hash:"SHA-256"},await crypto.subtle.importKey("raw",new TextEncoder().encode(sifre),"PBKDF2",false,["deriveKey"]),{name:"AES-GCM",length:256},false,["decrypt"]);
   try{acik=new Uint8Array(await crypto.subtle.decrypt({name:"AES-GCM",iv:v.slice(20,32)},anahtar,v.slice(32)))}catch(e){throw new Error("sifre")}}
  else{ // ayni agdaki telefon (http): sifreyi yerel sunucu denetler
-  acik=await indir("api/acik",{method:"POST",body:sifre})}
+  acik=await indir("api/acik"+(ad=="veri"?"":"?p="+ad),{method:"POST",body:sifre},ilerle)}
  const bb=new DataView(acik.buffer,acik.byteOffset).getUint32(0,true),bas=JSON.parse(new TextDecoder().decode(acik.subarray(4,4+bb)));
  const ham=ad=>{const[k,n]=bas[ad];return acik.subarray(4+bb+k,4+bb+k+n)},acilan={};   // gzip'li parcalar (bas[ad][2]==1) once acilir
  for(const ad in bas)if(bas[ad][2])acilan[ad]=new Uint8Array(await new Response(new Blob([ham(ad)]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
  const al=ad=>acilan[ad]||ham(ad);
- return{bilgi:JSON.parse(new TextDecoder().decode(al("bilgi"))),al}}
+ return{bilgi:JSON.parse(new TextDecoder().decode(al("bilgi"))),al,adlar:Object.keys(bas)}}
+async function paketAc(sifre){sifre=sifre.trim().toLocaleLowerCase("tr").replace(/ı/g,"i");
+ const P=await paketCoz("veri",sifre);P.ek=(ad,ilerle)=>paketCoz(ad,sifre,ilerle||(()=>{}));return P}
 let PAKET=null;
 $("kart").onsubmit=async e=>{e.preventDefault();if(eksikVar())return;const s=$("sifre").value;if(!s)return;$("gir").disabled=true;durum.className="";durum.textContent="İndiriliyor…";
  try{PAKET=await paketAc(s);try{sessionStorage.setItem("by",s)}catch(_){}durum.textContent="Hazırlanıyor…";await baslat();$("kapi").remove()}
